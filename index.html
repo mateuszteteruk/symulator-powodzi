@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Symulator powodzi</title>
+<meta name="claude:search" content="Trójwymiarowy symulator powodzi błyskawicznej w górskiej dolinie, liczony równaniami płytkiej wody. Ustawia się głębokość i prędkość nurtu, przerywa zaporę i otwiera lub zamyka drzwi i okna w domu z parterem, piętrem i poddaszem, a potem patrzy, jak woda wlewa się do środka i napiera na ściany. Wygląda jak makieta doliny z błotnistą wodą, panelem wskaźników, przekrojem domu i wykresem poziomów. Inne nazwy: symulacja zalania domu, model hydrauliczny, flood simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday technical toy: a hydrology lab model you can poke
+   IDEA a physical flume / sand-table model of a valley next to a water-gauge board (łata wodowskazowa)
+   PICTURE live 3D valley with muddy flood water and a see-through house; panel holds a house cross-section gauge
+   COLOUR overcast sky grey scene; white panel; flood mud ochre, inside-water blue, alarm red
+   TYPE Barlow Semi Condensed for figures and headings + Barlow
+   LAYOUT laptop: scene left full height, 400px instrument panel right; phone: scene 60svh, panel below */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121517);--ink:light-dark(#1a1d1f,#ebe8e2);--mute:light-dark(#5b6064,#a2a7aa);--rule:light-dark(#e4e1db,#2a2f33);--soft:light-dark(#f4f2ee,#1b1f22);--mud:light-dark(#8a5d22,#d49a52);--in:light-dark(#1f6f9a,#62b2de);--red:light-dark(#c8321f,#ff6a52);--ok:light-dark(#2d7a55,#5cc092);--amber:light-dark(#b7791f,#e8b04a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num,button,.seg{font-family:"Barlow Semi Condensed",Barlow,system-ui,sans-serif}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 400px;height:100%}
+.scene{position:relative;background:#c2cace;overflow:hidden;color:#1a1d1f}
+.scene canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.hud{position:absolute;left:14px;top:14px;background:rgba(255,255,255,.86);border-radius:10px;padding:10px 14px 9px;max-width:calc(100% - 28px)}
+.hud h1{font-size:32px;line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:700}
+.hud p{margin:2px 0 0;font-size:14px;color:#41474b}
+.hud b{font-variant-numeric:tabular-nums}
+.views{position:absolute;right:14px;top:14px;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:60%}
+.views button,.views select{height:40px;border:0;border-radius:8px;background:rgba(255,255,255,.88);color:#1a1d1f;padding:0 12px;font-size:15px;font-weight:600;cursor:pointer}
+.views select{font-family:Barlow,system-ui,sans-serif;font-weight:500}
+.views button[aria-pressed=true]{background:#1a1d1f;color:#fff}
+.read{position:absolute;left:14px;bottom:14px;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 28px)}
+.read div{background:rgba(255,255,255,.88);border-radius:8px;padding:6px 11px;line-height:1.15}
+.read small{display:block;font-size:13px;color:#4a5054}
+.read .num{font-size:24px;font-weight:700;white-space:nowrap}
+.read .in{color:#1f6f9a}.read .bad{color:#c8321f}
+.legend{position:absolute;right:14px;bottom:14px;background:rgba(255,255,255,.88);border-radius:8px;padding:7px 10px;font-size:13px;display:none;width:220px}
+.legend i{display:block;height:10px;border-radius:3px;margin:4px 0 2px}
+.legend p{margin:0;display:flex;justify-content:space-between}
+.hint{position:absolute;left:50%;transform:translateX(-50%);bottom:84px;margin:0;font-size:14px;background:rgba(26,29,31,.78);color:#fff;padding:6px 12px;border-radius:20px;white-space:nowrap;pointer-events:none;transition:opacity .6s}
+.tip{position:absolute;pointer-events:none;background:#1a1d1f;color:#fff;font-size:14px;line-height:1.35;padding:8px 10px;border-radius:8px;display:none;max-width:260px}
+.tip b{font-size:15px}
+.lbl{position:absolute;pointer-events:none;font:600 13px/1.2 "Barlow Semi Condensed",sans-serif;background:rgba(255,255,255,.9);padding:3px 7px;border-radius:5px;white-space:nowrap;transform:translate(0,-50%)}
+.lbl.wet{background:#1f6f9a;color:#fff}
+.panel{overflow-y:auto;border-left:1px solid var(--rule);padding:4px 20px 32px}
+.card{padding:16px 0;border-bottom:1px solid var(--rule)}
+.card h2{font-size:21px;line-height:1.1;margin:0 0 10px;font-weight:700;letter-spacing:-.01em}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--rule);border-radius:10px;padding:3px;gap:3px;margin-bottom:10px}
+.seg button{height:44px;border:0;border-radius:7px;background:transparent;color:var(--ink);font-size:16px;font-weight:600;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.btn{height:44px;padding:0 16px;border-radius:9px;border:1px solid var(--rule);background:var(--soft);color:var(--ink);font-size:16px;font-weight:600;cursor:pointer}
+.btn.main{background:var(--red);border-color:var(--red);color:#fff}
+.btn:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--in);outline-offset:2px}
+.sl{margin:12px 0 4px}
+.sl label{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.sl label span{font-family:"Barlow Semi Condensed",sans-serif;white-space:nowrap;color:var(--mud)}
+.sl label em{font-style:normal;font-weight:500;color:var(--mute)}
+input[type=range]{width:100%;height:32px;accent-color:var(--mud);margin:2px 0 0}
+.note{font-size:14px;color:var(--mute);margin:8px 0 0}
+.big{font-family:"Barlow Semi Condensed",sans-serif;font-size:20px;font-weight:700}
+.dam p{margin:0 0 10px}
+.sec{width:100%;height:auto;display:block;margin:2px 0 8px}
+.sec text{font:600 12px "Barlow Semi Condensed",sans-serif;fill:var(--ink)}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:6px 0 12px}
+.figs div{border-top:1px solid var(--rule);padding-top:5px}
+.figs small{display:block;font-size:13px;color:var(--mute);line-height:1.25}
+.figs .num{font-size:22px;font-weight:700;white-space:nowrap}
+.figs .txt{font-size:15px;font-weight:600;line-height:1.25}
+.walls h3,.ops h3{font-size:15px;margin:12px 0 4px;color:var(--mute);font-weight:600}
+.bar{display:grid;grid-template-columns:8.2em minmax(0,1fr) 5.2em;gap:8px;align-items:center;font-size:14px;margin:4px 0}
+.bar i{height:10px;background:var(--soft);border-radius:5px;overflow:hidden;display:block}
+.bar s{display:block;height:100%;width:0;background:var(--amber);border-radius:5px}
+.bar.hot s{background:var(--red)}
+.bar span{text-align:right;white-space:nowrap;font-family:"Barlow Semi Condensed",sans-serif;font-weight:600}
+.presets{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.presets .btn{height:40px;padding:0 11px;font-size:15px}
+.op{display:grid;grid-template-columns:minmax(0,1fr) 4.6em 7.4em;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--rule)}
+.op b{font-weight:600;display:block;line-height:1.2}
+.op small{color:var(--mute);font-size:13px}
+.op .q{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;text-align:right;font-size:14px;white-space:nowrap}
+.op .ld{display:block;height:5px;background:var(--soft);border-radius:3px;margin-top:4px;overflow:hidden}
+.op .ld s{display:block;height:100%;width:0;background:var(--amber)}
+.st{height:44px;border-radius:8px;border:1px solid var(--rule);background:var(--soft);color:var(--ink);font-size:15px;font-weight:600;cursor:pointer}
+.st.open{background:color-mix(in srgb,var(--ok) 16%,var(--bg));border-color:var(--ok);color:var(--ok)}
+.st.broken{background:color-mix(in srgb,var(--red) 14%,var(--bg));border-color:var(--red);color:var(--red);cursor:default}
+.chk{display:flex;gap:10px;align-items:center;margin-top:10px;font-size:15px;min-height:44px}
+.chk input{width:22px;height:22px;accent-color:var(--ok)}
+.chart{position:relative;height:170px}
+.chart canvas{position:absolute;inset:0;width:100%;height:100%}
+.keys{display:flex;gap:14px;font-size:14px;margin-top:6px;flex-wrap:wrap}
+.keys i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px}
+.ev{list-style:none;margin:0;padding:0;font-size:15px;max-height:240px;overflow-y:auto}
+.ev li{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:8px;padding:4px 0;border-top:1px solid var(--rule)}
+.ev time{font-family:"Barlow Semi Condensed",sans-serif;color:var(--mute);font-weight:600}
+.ev .bad{color:var(--red);font-weight:600}
+.ev .empty{display:block;color:var(--mute)}
+details{padding:14px 0}
+summary{font-family:"Barlow Semi Condensed",sans-serif;font-size:19px;font-weight:700;cursor:pointer;min-height:32px}
+details p,details li{font-size:15px}
+details ul{padding-left:1.1em}
+.err{position:absolute;inset:auto 14px 50% 14px;background:#fff;padding:14px;border-radius:10px;display:none}
+@media(max-width:860px){html,body{height:auto}.app{grid-template-columns:minmax(0,1fr);height:auto}.scene{height:60svh;min-height:360px}.panel{border-left:0;overflow:visible;padding:4px 16px 32px}.hud h1{font-size:24px}.views{top:auto;bottom:70px;right:10px;max-width:calc(100% - 20px)}.hint{display:none}.read .num{font-size:19px}.legend{display:none!important}}
+@media(prefers-reduced-motion:reduce){.hint{transition:none}}
+</style>
+</head>
+<body>
+<div class="app">
+<section class="scene" id="scene" aria-label="Widok 3D doliny i domu">
+  <canvas id="c"></canvas>
+  <div class="hud"><h1>Symulator powodzi</h1><p><b id="clock">00:00</b> czasu symulacji, tempo <b id="rate">×4</b></p></div>
+  <div class="views">
+    <button id="vHouse" aria-pressed="true">Dom</button>
+    <button id="vValley" aria-pressed="false">Dolina</button>
+    <button id="vDam" aria-pressed="false">Zapora</button>
+    <button id="xray" aria-pressed="true">Przekrój</button>
+    <select id="mode" aria-label="Kolory wody"><option value="0">Woda: wygląd</option><option value="1">Woda: głębokość</option><option value="2">Woda: prędkość</option><option value="3">Woda: zagrożenie</option></select>
+  </div>
+  <div class="read"><div><small>Przy domu</small><span class="num" id="rOut">0,0 m</span></div><div><small>Nurt</small><span class="num" id="rV">0,0 m/s</span></div><div><small>W domu</small><span class="num in" id="rIn">sucho</span></div></div>
+  <div class="legend" id="legend"></div>
+  <p class="hint" id="hint">Kliknij drzwi albo okno, żeby je otworzyć lub zamknąć. Przeciągnij, żeby obrócić widok.</p>
+  <div class="tip" id="tip"></div>
+  <div id="labels"></div>
+  <div class="err" id="err">Nie udało się wczytać biblioteki Three.js. Sprawdź połączenie i odśwież stronę.</div>
+</section>
+<aside class="panel">
+  <div class="card">
+    <div class="seg" role="group" aria-label="Scenariusz"><button id="scRiver" aria-pressed="false">Wezbranie rzeki</button><button id="scDam" aria-pressed="true">Pęknięcie zapory</button></div>
+    <div class="row"><button class="btn" id="pause">Pauza</button><button class="btn" id="reset">Od nowa</button></div>
+    <div class="sl"><label for="speed">Tempo czasu <span id="speedV">×4</span></label><input type="range" id="speed" min="1" max="20" step="1" value="4"></div>
+  </div>
+  <div class="card">
+    <h2>Rzeka na wlocie doliny</h2>
+    <div class="sl"><label for="hIn">Głębokość nurtu <span id="hInV">2,0 m</span></label><input type="range" id="hIn" min="0.5" max="8" step="0.1" value="2"></div>
+    <div class="sl"><label for="uIn">Prędkość nurtu <span id="uInV">1,2 m/s</span></label><input type="range" id="uIn" min="0.3" max="6" step="0.1" value="1.2"></div>
+    <p class="note">Teraz na wlocie: <b id="nowIn">2,0 m, 1,2 m/s</b>, przepływ <b id="qIn" class="num">0 m³/s</b>. Koryto ma 3 m głębokości, więc wyżej woda wychodzi na łąki i do miasteczka. Niżej w dolinie głębokość i prędkość wynikają już ze spadku i szorstkości terenu, jak w prawdziwej rzece.</p>
+  </div>
+  <div class="card dam" id="damCard">
+    <h2>Zapora</h2>
+    <p id="damSt" class="big">Cała</p>
+    <div class="row"><button class="btn main" id="breach">Przerwij zaporę teraz</button><button class="btn" id="hold">Wstrzymaj odliczanie</button></div>
+    <p class="note">Zbiornik ma ok. 8 m głębokości przy zaporze. Wyrwa rośnie przez ok. pół minuty, jak w zaporze ziemnej rozmywanej przez wodę. Zapora pęka też sama, gdy woda zbyt długo przelewa się przez koronę.</p>
+  </div>
+  <div class="card">
+    <h2>Dom</h2>
+    <svg class="sec" id="sec" viewBox="0 0 340 172" role="img" aria-label="Przekrój domu z poziomem wody na zewnątrz i w środku"></svg>
+    <div class="figs">
+      <div><small>Najgłębiej przy domu</small><span class="num" id="fD">0,0 m</span></div>
+      <div><small>Prędkość nurtu przy domu</small><span class="num" id="fV">0,0 m/s</span></div>
+      <div><small>Woda w środku</small><span class="num" id="fVol">0 m³</span></div>
+      <div><small>Głębokość × prędkość</small><span class="num" id="fDV">0,0 m²/s</span></div>
+      <div><small>Dla ludzi przy domu</small><span class="txt" id="fHR">Bez zagrożenia</span></div>
+      <div><small>Budynek (klasa uszkodzeń)</small><span class="txt" id="fCC">Sucho</span></div>
+    </div>
+    <div class="walls"><h3>Różnica poziomów na ścianach względem wytrzymałości muru</h3><div id="walls"></div></div>
+  </div>
+  <div class="card ops">
+    <h2>Drzwi i okna</h2>
+    <div class="presets"><button class="btn" data-p="closed">Zamknij wszystko</button><button class="btn" data-p="ground">Otwórz parter</button><button class="btn" data-p="open">Otwórz wszystko</button></div>
+    <div id="ops"></div>
+    <label class="chk"><input type="checkbox" id="valve"> Zawór przeciwzalewowy na kanalizacji</label>
+    <p class="note">Zamknięte drzwi i okna też przeciekają przez szczeliny. Pasek pod nazwą pokazuje, jak blisko jest wybicie. Zmiany działają od razu; „Od nowa” wraca z tym ustawieniem.</p>
+  </div>
+  <div class="card">
+    <h2>Poziom wody w czasie</h2>
+    <div class="chart"><canvas id="chart"></canvas></div>
+    <div class="keys"><span><i style="background:var(--mud)"></i>na zewnątrz, nad podłogą parteru</span><span><i style="background:var(--in)"></i>w środku</span><span><i style="background:repeating-linear-gradient(90deg,var(--mud) 0 4px,transparent 4px 7px)"></i>od strony nurtu, z naporem</span></div>
+  </div>
+  <div class="card">
+    <h2>Co się stało</h2>
+    <ul class="ev" id="ev"><li><span class="empty">Jeszcze nic. Woda płynie korytem.</span></li></ul>
+  </div>
+  <details>
+    <summary>Jak to jest liczone</summary>
+    <ul>
+      <li><b>Woda w dolinie.</b> Dwuwymiarowe równania płytkiej wody (Saint-Venanta) liczone metodą objętości skończonych: strumień HLL z rekonstrukcją hydrostatyczną Audusse’a, tarcie Manninga (koryto n = 0,032, łąki i zabudowa 0,045), siatka 2,5 m × 2,5 m, 256 × 128 komórek. Tej samej rodziny równań używają modele powodziowe, np. HEC-RAS 2D, tylko na gęstszych siatkach i prawdziwym terenie.</li>
+      <li><b>Dom jako przeszkoda.</b> Budynki są ścianami dla przepływu: woda je opływa, piętrzy się od strony nurtu i obniża za nimi. Przy ścianie od nurtu do poziomu wody dodaję wysokość prędkości u²/2g, czyli ciśnienie spiętrzenia.</li>
+      <li><b>Woda w domu.</b> Jedna komora od podłogi parteru po kalenicę: piętra łączy klatka schodowa, a strop zostawia tylko otwór schodów (3 m²). Przepływ przez każdy otwór liczę wzorem na otwór i przelew (Cd = 0,6), osobno dla części nad i pod lustrem wody w środku. Zamknięte drzwi przeciekają jak szczelina o 0,4% szerokości, okna 0,1%. Bez zaworu zwrotnego woda cofa się kanalizacją (rura 110 mm).</li>
+      <li><b>Kiedy coś puszcza.</b> Liczę siłę parcia wody na każde zamknięte drzwi i okno oraz różnicę poziomów na każdej ścianie. Progi są orientacyjne, w rzędzie wielkości z badań nad zalewaniem domów (Kelman 2002, Kelman i Spence 2004): drzwi ok. 0,9 m różnicy poziomów, drzwi tarasowe ok. 0,7 m, szyba ok. 0,95 m nad parapetem, mur ok. 1,5 m przez dwie sekundy. Każdy element dostaje losowy rozrzut ±15%.</li>
+      <li><b>Wskaźniki.</b> Zagrożenie dla ludzi: HR = d·(v + 0,5) + DF według wytycznych Defra i Environment Agency (FD2320). Klasy uszkodzeń budynku murowanego według Clausena i Clarka (1990): poniżej 2 m/s albo d·v &lt; 3 m²/s zalanie, 3–7 m²/s częściowe zniszczenie, powyżej 7 m²/s całkowite.</li>
+      <li><b>Czego tu nie ma.</b> Piwnicy, unoszenia budynku, rumowiska i pni niesionych przez wodę, erozji terenu poza zaporą, zatykania otworów i opadu. Teren, miasteczko i dom są wymyślone. To model do zrozumienia mechanizmu, nie do oceny prawdziwego domu.</li>
+    </ul>
+  </details>
+</aside>
+</div>
+
+<script id="core">
+window.FloodCore=(()=>{
+const G=9.81,RHO=1000,DX=2.5,NX=256,NY=128,N=NX*NY,LX=NX*DX,LY=NY*DX,SLOPE=0.008,Z0=24,CFL=0.25;
+const yc=x=>LY/2+18*Math.sin(x/110+0.6);
+const fpW=d=>d>0?112:64;
+const sst=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
+function natural(x,y){
+  const d=y-yc(x),ad=Math.abs(d),fp=fpW(d);
+  let z=Z0-SLOPE*x;
+  if(ad<11) z-=3*(1-sst(5,11,ad));
+  else z+=0.011*(ad-11)+0.22*Math.sin(x*0.045+y*0.031)*Math.sin(y*0.06+1);
+  if(ad>fp){const e=ad-fp;z+=0.28*e+0.0035*e*e}
+  return z;
+}
+const DAM={i0:70,i1:73,x:180,crest:Z0-SLOPE*180+8.5,notch:2,notchHalf:8};
+const HS={i0:160,j0:69,ni:4,nj:3};
+const X0=HS.i0*DX,X1=X0+HS.ni*DX,Y0=HS.j0*DX,Y1=Y0+HS.nj*DX;
+const FLOOR=[0,3.0,5.9],EAVES=6.9,RIDGE=10.1,PLINTH=0.45,TW=0.3;
+const A0=(X1-X0-2*TW)*(Y1-Y0-2*TW);
+const WALLS={
+  S:{o:[X0,Y0],d:[1,0],len:X1-X0,name:'od rzeki'},
+  E:{o:[X1,Y0],d:[0,1],len:Y1-Y0,name:'od odpływu'},
+  N:{o:[X1,Y1],d:[-1,0],len:X1-X0,name:'od zbocza'},
+  W:{o:[X0,Y1],d:[0,-1],len:Y1-Y0,name:'od napływu'}};
+for(const k in WALLS){const w=WALLS[k];w.out=[w.d[1],-w.d[0]];w.key=k}
+const OPEN=[
+  {id:'d1',name:'Drzwi wejściowe',floor:0,wall:'S',u0:3.2,w:1.0,zb:0,ht:2.1,type:'door'},
+  {id:'w1',name:'Okno salonu',floor:0,wall:'S',u0:6.2,w:1.8,zb:0.85,ht:1.45,type:'window'},
+  {id:'w2',name:'Okno kuchni',floor:0,wall:'W',u0:4.6,w:1.2,zb:0.95,ht:1.2,type:'window'},
+  {id:'d2',name:'Drzwi tarasowe',floor:0,wall:'N',u0:3.0,w:2.0,zb:0,ht:2.2,type:'terrace'},
+  {id:'d3',name:'Drzwi do kotłowni',floor:0,wall:'E',u0:1.0,w:0.9,zb:0,ht:2.0,type:'door'},
+  {id:'w3',name:'Okno łazienki',floor:0,wall:'E',u0:4.8,w:0.8,zb:1.3,ht:0.8,type:'window'},
+  {id:'w4',name:'Okno sypialni',floor:1,wall:'S',u0:1.6,w:1.4,zb:0.9,ht:1.4,type:'window'},
+  {id:'w5',name:'Okno pokoju',floor:1,wall:'S',u0:6.6,w:1.4,zb:0.9,ht:1.4,type:'window'},
+  {id:'w6',name:'Okno od zbocza',floor:1,wall:'N',u0:4.2,w:1.4,zb:0.9,ht:1.4,type:'window'},
+  {id:'w7',name:'Okno od napływu',floor:1,wall:'W',u0:3.0,w:1.2,zb:0.9,ht:1.4,type:'window'},
+  {id:'w8',name:'Okno od odpływu',floor:1,wall:'E',u0:3.0,w:1.2,zb:0.9,ht:1.4,type:'window'},
+  {id:'w9',name:'Okno w szczycie od napływu',floor:2,wall:'W',u0:3.15,w:1.2,zb:0.6,ht:1.1,type:'window'},
+  {id:'w10',name:'Okno w szczycie od odpływu',floor:2,wall:'E',u0:3.15,w:1.2,zb:0.6,ht:1.1,type:'window'},
+  {id:'bS',name:'Wyłom w ścianie od rzeki',floor:0,wall:'S',u0:0.8,w:1.8,zb:0,ht:1.9,type:'breach'},
+  {id:'bE',name:'Wyłom w ścianie od odpływu',floor:0,wall:'E',u0:2.4,w:1.8,zb:0,ht:1.9,type:'breach'},
+  {id:'bN',name:'Wyłom w ścianie od zbocza',floor:0,wall:'N',u0:6.4,w:1.8,zb:0,ht:1.9,type:'breach'},
+  {id:'bW',name:'Wyłom w ścianie od napływu',floor:0,wall:'W',u0:1.2,w:1.8,zb:0,ht:1.9,type:'breach'}];
+const LEAK={door:0.004,terrace:0.004,window:0.001,breach:1};
+const HC={door:0.9,terrace:0.7,window:0.95};
+const WALL_HC=1.5;
+function areaAt(r){
+  if(r<0) return 0;
+  if(r<2.7) return A0; if(r<3.0) return 3; if(r<5.6) return A0; if(r<5.9) return 3;
+  const a=r-5.9; if(a<1.0) return A0;
+  const wd=(Y1-Y0-2*TW)*(1-(a-1.0)/(RIDGE-EAVES)); return wd>0.1?(X1-X0-2*TW)*wd:0.8;
+}
+const VT=new Float64Array(1301);
+for(let k=1;k<VT.length;k++) VT[k]=VT[k-1]+areaAt((k-0.5)*0.01)*0.01;
+function levelOf(V){
+  if(V<=0) return 0; if(V>=VT[VT.length-1]) return (VT.length-1)*0.01;
+  let lo=0,hi=VT.length-1; while(hi-lo>1){const m=(lo+hi)>>1; if(VT[m]<V) lo=m; else hi=m}
+  return (lo+(V-VT[lo])/(VT[hi]-VT[lo]))*0.01;
+}
+function rng(s){return()=>(s=s*16807%2147483647)/2147483647}
+function cellAt(x,y){const i=Math.min(NX-1,Math.max(0,Math.floor(x/DX))),j=Math.min(NY-1,Math.max(0,Math.floor(y/DX)));return j*NX+i}
+
+function createWorld(sc,cfg){
+  const R=rng(20241216);
+  const w={sc,t:0,z:new Float64Array(N),zn:new Float64Array(N),zg:new Float64Array(N),h:new Float64Array(N),hu:new Float64Array(N),hv:new Float64Array(N),
+    u:new Float64Array(N),v:new Float64Array(N),n2:new Float64Array(N),kind:new Uint8Array(N),maxH:new Float32Array(N),
+    fx0:new Float64Array((NX+1)*NY),fx1:new Float64Array((NX+1)*NY),fx2:new Float64Array((NX+1)*NY),cl:new Float64Array((NX+1)*NY),cr:new Float64Array((NX+1)*NY),
+    gy0:new Float64Array(NX*(NY+1)),gy1:new Float64Array(NX*(NY+1)),gy2:new Float64Array(NX*(NY+1)),dl:new Float64Array(NX*(NY+1)),dr:new Float64Array(NX*(NY+1)),
+    hIn:2,uIn:1.2,hInT:2,uInT:1.2,Qin:0,events:[],houses:[],valve:false,terrDirty:false,
+    dam:sc==='dam'?{state:'intact',p:0,countdown:20,over:0}:null};
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){
+    const k=j*NX+i,x=(i+.5)*DX,y=(j+.5)*DX,zz=natural(x,y),ad=Math.abs(y-yc(x));
+    w.zn[k]=w.z[k]=w.zg[k]=zz; w.kind[k]=ad<11?1:0; const n=ad<11?0.032:0.045; w.n2[k]=n*n;
+  }
+  let zp=-1e9;
+  for(let j=HS.j0-1;j<=HS.j0+HS.nj;j++)for(let i=HS.i0-1;i<=HS.i0+HS.ni;i++) zp=Math.max(zp,w.zn[j*NX+i]);
+  for(let j=HS.j0-1;j<=HS.j0+HS.nj;j++)for(let i=HS.i0-1;i<=HS.i0+HS.ni;i++){const k=j*NX+i;w.z[k]=w.zg[k]=zp;w.kind[k]=5}
+  for(let j=HS.j0;j<HS.j0+HS.nj;j++)for(let i=HS.i0;i<HS.i0+HS.ni;i++){const k=j*NX+i;w.z[k]=zp+40;w.kind[k]=4}
+  const occ=new Uint8Array(N);
+  for(let j=HS.j0-3;j<=HS.j0+HS.nj+2;j++)for(let i=HS.i0-3;i<=HS.i0+HS.ni+2;i++) occ[j*NX+i]=1;
+  let tries=0;
+  while(w.houses.length<18&&tries++<4000){
+    const ni=R()<0.4?4:3,nj=3,i0=92+Math.floor(R()*(NX-8-92)),j0=3+Math.floor(R()*(NY-9));
+    const xc=(i0+ni/2)*DX,yy=(j0+nj/2)*DX,d=yy-yc(xc);
+    if(Math.abs(d)<22||Math.abs(d)>fpW(d)-12) continue;
+    let ok=true,top=-1e9;
+    for(let j=j0-1;j<=j0+nj&&ok;j++)for(let i=i0-1;i<=i0+ni;i++){const k=j*NX+i;if(occ[k]||w.kind[k]!==0){ok=false;break}top=Math.max(top,w.zn[k])}
+    if(!ok||top>Z0-SLOPE*xc+1.6) continue;
+    for(let j=j0-2;j<=j0+nj+1;j++)for(let i=i0-2;i<=i0+ni+1;i++) if(j>=0&&j<NY&&i>=0&&i<NX) occ[j*NX+i]=1;
+    for(let j=j0;j<j0+nj;j++)for(let i=i0;i<i0+ni;i++){const k=j*NX+i;w.z[k]=top+30;w.zg[k]=top;w.kind[k]=3}
+    w.houses.push({i0,j0,ni,nj,zg:top,eave:5.2+R()*1.6,c:Math.floor(R()*5),r:Math.floor(R()*4)});
+  }
+  if(sc==='dam') for(let i=DAM.i0;i<=DAM.i1;i++)for(let j=0;j<NY;j++){
+    const k=j*NX+i,x=(i+.5)*DX,y=(j+.5)*DX,c=DAM.crest-(Math.abs(y-yc(x))<DAM.notchHalf?DAM.notch:0);
+    if(w.zn[k]<c){w.z[k]=w.zg[k]=c;w.kind[k]=2}
+  }
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){
+    const k=j*NX+i; if(w.kind[k]===3||w.kind[k]===4) continue;
+    const x=(i+.5)*DX; let eta=-1e9,uu=0;
+    if(sc==='dam'&&i<DAM.i0) eta=DAM.crest-DAM.notch;
+    else if(w.kind[k]===1){eta=Z0-SLOPE*x-3+1.8;uu=1}
+    const hh=Math.max(0,eta-w.z[k]); w.h[k]=hh; w.hu[k]=hh*uu;
+  }
+  const zf=zp+PLINTH;
+  const H=w.house={zg:zp,zf,V:0,zin:zf,eoMean:-1e9,walls:{},flags:{},hr:0,dmax:0,vmax:0,dv:0,cc:0,sewerQ:0};
+  for(const key in WALLS){
+    const Wd=WALLS[key],cells=[];
+    for(let u=DX/2;u<Wd.len;u+=DX) cells.push(cellAt(Wd.o[0]+Wd.d[0]*u+Wd.out[0]*DX*0.5,Wd.o[1]+Wd.d[1]*u+Wd.out[1]*DX*0.5));
+    H.walls[key]={cells,nin:[-Wd.out[0],-Wd.out[1]],eo:-1e9,hc:WALL_HC*(0.85+0.3*R()),over:0,broken:false,d:0,load:0};
+  }
+  w.op=OPEN.map(o=>{
+    const Wd=WALLS[o.wall],uc=o.u0+o.w/2;
+    const hc=HC[o.type]||1;
+    return {...o,zb:zf+FLOOR[o.floor]+o.zb,zt:zf+FLOOR[o.floor]+o.zb+o.ht,
+      state:o.type==='breach'?'wall':((cfg&&cfg[o.id])==='open'?'open':'closed'),
+      cap:RHO*G*o.w*hc*hc/2*(0.85+0.3*R()),
+      cell:cellAt(Wd.o[0]+Wd.d[0]*uc+Wd.out[0]*DX*0.5,Wd.o[1]+Wd.d[1]*uc+Wd.out[1]*DX*0.5),
+      nin:[-Wd.out[0],-Wd.out[1]],Q:0,F:0,load:0,eo:-1e9};
+  });
+  return w;
+}
+function ev(w,msg,bad){w.events.push({t:w.t,msg,bad:!!bad})}
+let F0=0,F1=0,F2=0,AMAX=0;
+function hll(hL,uL,vL,hR,uR,vR){
+  if(hL<1e-6&&hR<1e-6){F0=F1=F2=0;return}
+  const cL=Math.sqrt(G*hL),cR=Math.sqrt(G*hR);let sL,sR;
+  if(hL<1e-6){sL=uR-2*cR;sR=uR+cR}else if(hR<1e-6){sL=uL-cL;sR=uL+2*cL}
+  else{sL=Math.min(uL-cL,uR-cR);sR=Math.max(uL+cL,uR+cR)}
+  const a=Math.max(-sL,sR);if(a>AMAX)AMAX=a;
+  const qL=hL*uL,qR=hR*uR,fL=qL*uL+0.5*G*hL*hL,fR=qR*uR+0.5*G*hR*hR;
+  if(sL>=0){F0=qL;F1=fL}else if(sR<=0){F0=qR;F1=fR}
+  else{const k=1/(sR-sL);F0=(sR*qL-sL*qR+sL*sR*(hR-hL))*k;F1=(sR*fL-sL*fR+sL*sR*(qR-qL))*k}
+  F2=F0>0?F0*vL:F0*vR;
+}
+function stepWorld(w){
+  const {z,h,hu,hv,u,v,n2,fx0,fx1,fx2,cl,cr,gy0,gy1,gy2,dl,dr,maxH}=w;
+  for(let k=0;k<N;k++){const hh=h[k];if(hh>1e-3){let a=hu[k]/hh,b=hv[k]/hh;const s=a*a+b*b;if(s>144){const f=12/Math.sqrt(s);a*=f;b*=f}u[k]=a;v[k]=b}else{u[k]=0;v[k]=0}}
+  AMAX=0.5;
+  const etaIn=Z0-3+w.hIn,uIn=w.uIn;let Qin=0;
+  for(let j=0;j<NY;j++){
+    const row=j*NX,fr=j*(NX+1);
+    {const hg=Math.max(0,etaIn-z[row]),q=hg*uIn,h0=h[row];
+     fx0[fr]=q;fx1[fr]=q*uIn+0.5*G*h0*h0;fx2[fr]=0;cl[fr]=0;cr[fr]=0;Qin+=q*DX;
+     if(hg>0){const a=uIn+Math.sqrt(G*hg);if(a>AMAX)AMAX=a}}
+    for(let i=1;i<NX;i++){
+      const L=row+i-1,Rr=row+i,f=fr+i,zf=z[L]>z[Rr]?z[L]:z[Rr];
+      const hl=Math.max(0,h[L]+z[L]-zf),hr=Math.max(0,h[Rr]+z[Rr]-zf);
+      hll(hl,u[L],v[L],hr,u[Rr],v[Rr]);
+      fx0[f]=F0;fx1[f]=F1;fx2[f]=F2;cl[f]=0.5*G*(h[L]*h[L]-hl*hl);cr[f]=0.5*G*(h[Rr]*h[Rr]-hr*hr);
+    }
+    {const k=row+NX-1,f=fr+NX,uu=Math.max(0,u[k]),hh=h[k];
+     fx0[f]=hh*uu;fx1[f]=hh*uu*uu+0.5*G*hh*hh;fx2[f]=hh*uu*v[k];cl[f]=0;cr[f]=0}
+  }
+  for(let i=0;i<NX;i++){
+    gy0[i]=0;gy1[i]=0.5*G*h[i]*h[i];gy2[i]=0;dl[i]=0;dr[i]=0;
+    const k=(NY-1)*NX+i,f=NY*NX+i;gy0[f]=0;gy1[f]=0.5*G*h[k]*h[k];gy2[f]=0;dl[f]=0;dr[f]=0;
+  }
+  for(let j=1;j<NY;j++)for(let i=0;i<NX;i++){
+    const f=j*NX+i,B=f-NX,T=f,zf=z[B]>z[T]?z[B]:z[T];
+    const hb=Math.max(0,h[B]+z[B]-zf),ht=Math.max(0,h[T]+z[T]-zf);
+    hll(hb,v[B],u[B],ht,v[T],u[T]);
+    gy0[f]=F0;gy1[f]=F1;gy2[f]=F2;dl[f]=0.5*G*(h[B]*h[B]-hb*hb);dr[f]=0.5*G*(h[T]*h[T]-ht*ht);
+  }
+  const dt=Math.min(0.5,CFL*DX/AMAX),r=dt/DX;
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){
+    const k=j*NX+i,xl=j*(NX+1)+i,xr=xl+1,yb=k,yt=k+NX;
+    let nh=h[k]-r*(fx0[xr]-fx0[xl]+gy0[yt]-gy0[yb]);
+    let nu=hu[k]-r*((fx1[xr]+cl[xr])-(fx1[xl]+cr[xl])+gy2[yt]-gy2[yb]);
+    let nv=hv[k]-r*((gy1[yt]+dl[yt])-(gy1[yb]+dr[yb])+fx2[xr]-fx2[xl]);
+    if(nh<1e-4){nh=nh>0?nh:0;nu=0;nv=0}
+    else{const a=nu/nh,b=nv/nh,s=Math.sqrt(a*a+b*b),fr=1+dt*G*n2[k]*s/(nh*Math.cbrt(nh));nu/=fr;nv/=fr}
+    h[k]=nh;hu[k]=nu;hv[k]=nv;if(nh>maxH[k])maxH[k]=nh;
+  }
+  w.t+=dt;w.Qin=Qin;
+  const cl2=(x,a)=>Math.max(-a,Math.min(a,x));
+  w.hIn+=cl2(w.hInT-w.hIn,0.12*dt);w.uIn+=cl2(w.uInT-w.uIn,0.15*dt);
+  houseStep(w,dt);damStep(w,dt);
+  return dt;
+}
+function orifice(ze,zi,a,b,wd){
+  let s=1,z1=ze,z2=zi;if(zi>ze){s=-1;z1=zi;z2=ze}
+  if(z1<=a||wd<=0) return 0;
+  const top=Math.min(z1,b),c=Math.min(Math.max(z2,a),top);
+  const free=(2/3)*Math.sqrt(2*G)*(Math.pow(z1-c,1.5)-Math.pow(z1-top,1.5));
+  const sub=Math.sqrt(2*G*Math.max(0,z1-z2))*(c-a);
+  return s*0.6*wd*(free+sub);
+}
+function I(H,a,b){if(H<=a) return 0;const t=Math.min(H,b);return ((H-a)*(H-a)-(H-t)*(H-t))/2}
+function houseStep(w,dt){
+  const H=w.house,{z,h,u,v}=w,A=DX*DX;
+  let sm=0,n=0,dmax=0,vmax=0,dv=0;
+  for(const key in H.walls){
+    const Wl=H.walls[key];let s=0,m=0;
+    for(const k of Wl.cells){
+      const hh=h[k],sp=Math.sqrt(u[k]*u[k]+v[k]*v[k]),d=Math.max(0,z[k]+hh-H.zg);
+      if(hh>0.01){const un=u[k]*Wl.nin[0]+v[k]*Wl.nin[1];s+=z[k]+hh+(un>0?un*un/(2*G):0);m++;sm+=z[k]+hh;n++}
+      if(d>dmax)dmax=d;if(hh>0.01&&sp>vmax)vmax=sp;if(hh>0.01&&d*sp>dv)dv=d*sp;
+    }
+    Wl.eo=m?s/m:-1e9;
+  }
+  H.eoMean=n?sm/n:-1e9;H.dmax=dmax;H.vmax=vmax;H.dv=dv;
+  H.hr=dmax*(vmax+0.5)+(dmax<0.25?0:dmax<0.75?0.5:1);
+  if(dmax<0.01)H.hr=0;
+  H.cc=dmax<0.01?0:(vmax<2||dv<3)?1:dv<7?2:3;
+  const zi=H.zin;let dV=0;const ai=Math.max(areaAt(zi-H.zf),3);
+  for(const o of w.op){
+    if(o.state==='wall'){o.Q=0;continue}
+    const k=o.cell;let eo=-1e9;
+    if(h[k]>0.01){const un=u[k]*o.nin[0]+v[k]*o.nin[1];eo=z[k]+h[k]+(un>0?un*un/(2*G):0)}
+    o.eo=eo;
+    const wd=o.state==='closed'?o.w*LEAK[o.type]:o.w;
+    let Q=orifice(eo,zi,o.zb,o.zt,wd);
+    const lim=0.3*Math.abs(Math.max(eo,o.zb)-Math.max(zi,o.zb))*ai/dt;
+    if(Q>0)Q=Math.min(Q,lim,0.4*h[k]*A/dt);else Q=Math.max(Q,-lim);
+    o.Q=Q;dV+=Q*dt;h[k]-=Q*dt/A;
+    if(o.state==='closed'){
+      o.F=RHO*G*o.w*(I(eo,o.zb,o.zt)-I(zi,o.zb,o.zt));
+      const cap=o.type==='window'||o.F>0?o.cap:3*o.cap;o.load=Math.abs(o.F)/cap;
+      if(o.load>=1){o.state='broken';o.load=0;
+        const dd=Math.max(eo,o.zb)-Math.max(zi,o.zb);
+        ev(w,`${o.type==='window'?'Wybite':'Wyrwane'}: ${o.name.toLowerCase()} (${dd<0?'woda w środku wyżej o':'różnica poziomów'} ${Math.abs(dd).toFixed(2).replace('.',',')} m, siła ${(Math.abs(o.F)/1000).toFixed(1).replace('.',',')} kN)`,true)}
+    }else{o.F=0;o.load=0}
+  }
+  H.sewerQ=0;
+  if(!w.valve&&H.eoMean>-1e8){
+    const zo=Math.max(H.eoMean,H.zf),zn=Math.max(zi,H.zf),d=zo-zn;
+    if(Math.abs(d)>1e-4&&Math.max(H.eoMean,zi)>H.zf){
+      let Q=Math.sign(d)*0.6*0.0095*Math.sqrt(2*G*Math.abs(d));const lim=0.3*Math.abs(d)*ai/dt;
+      Q=Math.max(-lim,Math.min(lim,Q));H.sewerQ=Q;dV+=Q*dt;
+    }
+  }
+  H.V=Math.max(0,H.V+dV);H.zin=H.zf+levelOf(H.V);
+  for(const key in H.walls){
+    const Wl=H.walls[key];if(Wl.broken){Wl.load=0;Wl.d=0;continue}
+    const dd=(Math.max(Wl.eo,H.zf)-H.zf)-Math.max(0,H.zin-H.zf);
+    Wl.d=dd;Wl.load=Math.abs(dd)/Wl.hc;
+    if(Wl.load>1){Wl.over+=dt;if(Wl.over>2){Wl.broken=true;const o=w.op.find(p=>p.type==='breach'&&p.wall===key);o.state='broken';
+      ev(w,`Wyłom w ścianie ${WALLS[key].name} (różnica poziomów ${Math.abs(dd).toFixed(2).replace('.',',')} m)`,true)}}
+    else Wl.over=Math.max(0,Wl.over-dt);
+  }
+  const F=H.flags,ri=H.zin-H.zf;
+  if(!F.arrive&&dmax>0.03){F.arrive=1;ev(w,'Woda dotarła do domu')}
+  if(!F.floor&&H.eoMean>H.zf){F.floor=1;ev(w,'Woda na zewnątrz stoi wyżej niż podłoga parteru')}
+  if(!F.p0&&ri>0.02){F.p0=1;ev(w,'Woda w środku, na parterze')}
+  if(!F.p1&&ri>FLOOR[1]+0.02){F.p1=1;ev(w,'Woda doszła na piętro',true)}
+  if(!F.p2&&ri>FLOOR[2]+0.02){F.p2=1;ev(w,'Woda doszła na poddasze',true)}
+  if(!F.cc3&&H.cc===3){F.cc3=1;ev(w,'Nurt przy domu w zakresie całkowitego zniszczenia budynków murowanych',true)}
+}
+function startBreach(w,msg){const D=w.dam;if(!D||D.state!=='intact')return;D.state='breaching';D.countdown=null;ev(w,msg||'Zapora zaczyna pękać',true)}
+function damStep(w,dt){
+  const D=w.dam;if(!D)return;
+  if(D.state==='intact'){
+    if(D.countdown!=null){D.countdown-=dt;if(D.countdown<=0){startBreach(w,'Zapora zaczyna pękać');return}}
+    let over=false;
+    for(let j=0;j<NY;j++){const k=j*NX+DAM.i0,y=(j+.5)*DX;if(w.kind[k]===2&&Math.abs(y-yc(DAM.x))>=DAM.notchHalf&&w.h[k]>0.25){over=true;break}}
+    if(over){if(!D.overMsg){D.overMsg=1;ev(w,'Woda przelewa się przez koronę zapory')}D.over+=dt;if(D.over>12)startBreach(w,'Przelewająca się woda rozmywa zaporę')}
+  }else if(D.state==='breaching'){
+    D.p=Math.min(1,D.p+dt/35);
+    const yb=yc(DAM.x),hw=4+34*D.p,bottom=DAM.crest-(DAM.crest-(Z0-SLOPE*DAM.x-3))*Math.min(1,D.p*1.7);
+    for(let i=DAM.i0;i<=DAM.i1;i++)for(let j=0;j<NY;j++){
+      const k=j*NX+i;if(w.kind[k]!==2)continue;
+      const ad=Math.abs((j+.5)*DX-yb),lvl=ad<hw?bottom:bottom+(ad-hw)*0.8,nz=Math.max(w.zn[k],lvl);
+      if(nz<w.z[k]-1e-4){w.z[k]=nz;w.zg[k]=nz;w.terrDirty=true}
+    }
+    if(D.p>=1){D.state='breached';ev(w,'Wyrwa w zaporze osiągnęła pełną szerokość')}
+  }
+}
+function setOpening(w,id,st){const o=w.op.find(p=>p.id===id);if(o&&o.type!=='breach'&&o.state!=='broken')o.state=st}
+return {G,DX,NX,NY,N,LX,LY,Z0,SLOPE,yc,fpW,natural,DAM,HS,X0,X1,Y0,Y1,FLOOR,EAVES,RIDGE,PLINTH,TW,WALLS,OPEN,createWorld,stepWorld,startBreach,setOpening};
+})();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script id="app">
+{
+const C=window.FloodCore;
+const $=id=>document.getElementById(id);
+if(!window.THREE||!THREE.OrbitControls){$('err').style.display='block'}else{
+const {DX,NX,NY,N,LX,LY}=C;
+const fmt=(x,d=1)=>{const r=Math.round(x*10**d)/10**d;return (Object.is(r,-0)?0:r).toFixed(d).replace('.',',')};
+const mmss=t=>{t=Math.max(0,Math.floor(t));return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')};
+const KEY='symulator-powodzi-v1';
+const cfg={sc:'dam',ops:{},valve:false,hIn:2,uIn:1.2,speed:4,xray:true};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(cfg))}catch(e){}};
+const FLOORN=['Parter','Piętro','Poddasze'],FLOORL=['parter','piętro','poddasze'];
+let W=null;
+
+/* ---------- three.js scene ---------- */
+const host=$('scene'),canvas=$('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+const scene=new THREE.Scene(),SKY=0xc2cace;
+scene.background=new THREE.Color(SKY);scene.fog=new THREE.Fog(SKY,320,1100);
+const camera=new THREE.PerspectiveCamera(42,1,0.5,3000);
+const controls=new THREE.OrbitControls(camera,canvas);
+controls.enableDamping=true;controls.dampingFactor=0.08;controls.maxPolarAngle=1.48;controls.minDistance=6;controls.maxDistance=900;
+scene.add(new THREE.HemisphereLight(0xe6ecef,0x5d5346,0.8));
+const sun=new THREE.DirectionalLight(0xfff6e8,0.6);sun.position.set(-180,320,-120);scene.add(sun);
+const tX=x=>x-LX/2,tZ=y=>y-LY/2;
+const ind=new Uint32Array((NX-1)*(NY-1)*6);
+{let p=0;for(let j=0;j<NY-1;j++)for(let i=0;i<NX-1;i++){const a=j*NX+i,b=a+1,c=a+NX,d=c+1;ind[p++]=a;ind[p++]=c;ind[p++]=b;ind[p++]=b;ind[p++]=c;ind[p++]=d}}
+const gridXZ=arr=>{for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){const k=j*NX+i;arr[3*k]=tX((i+.5)*DX);arr[3*k+2]=tZ((j+.5)*DX)}};
+
+// terrain
+const tPos=new Float32Array(N*3),tCol=new Float32Array(N*3),baseCol=new Float32Array(N*3);gridXZ(tPos);
+const tGeo=new THREE.BufferGeometry();
+tGeo.setAttribute('position',new THREE.BufferAttribute(tPos,3));tGeo.setAttribute('color',new THREE.BufferAttribute(tCol,3));tGeo.setIndex(new THREE.BufferAttribute(ind,1));
+scene.add(new THREE.Mesh(tGeo,new THREE.MeshLambertMaterial({vertexColors:true})));
+function computeBase(){
+  const zg=W.zg;
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){
+    const k=j*NX+i,kd=W.kind[k],x=(i+.5)*DX,y=(j+.5)*DX;let c;
+    if(kd===2)c=[.66,.65,.62];else if(kd>=3)c=[.58,.57,.54];else if(kd===1)c=[.48,.44,.38];
+    else{const il=i>0?k-1:k,ir=i<NX-1?k+1:k,jb=j>0?k-NX:k,jt=j<NY-1?k+NX:k,s=Math.hypot(zg[ir]-zg[il],zg[jt]-zg[jb])/(2*DX);
+      const d=y-C.yc(x),n=0.5+0.5*Math.sin(i*0.37+j*0.21)*Math.sin(j*0.13-i*0.05);
+      c=s>0.55?[.47,.46,.43]:Math.abs(d)>C.fpW(d)?[.25+.05*n,.35+.05*n,.19]:[.44+.06*n,.55+.05*n,.28]}
+    baseCol[3*k]=c[0];baseCol[3*k+1]=c[1];baseCol[3*k+2]=c[2];
+  }
+}
+function terrainColors(){
+  const m=W.maxH,MUD=[.42,.34,.24];
+  for(let k=0;k<N;k++){
+    let a=m[k]>0.03&&W.kind[k]!==1?Math.min(0.75,0.25+m[k]*0.8):0;
+    const exposed=W.kind[k]===2&&W.zg[k]<W.zn[k]+0.05;
+    for(let c=0;c<3;c++){const b=exposed?[.45,.40,.33][c]:baseCol[3*k+c];tCol[3*k+c]=b*(1-a)+MUD[c]*a}
+  }
+  tGeo.attributes.color.needsUpdate=true;
+}
+function terrainUpdate(){for(let k=0;k<N;k++)tPos[3*k+1]=W.zg[k];tGeo.attributes.position.needsUpdate=true;tGeo.computeVertexNormals()}
+// model block sides, like a sand-table model
+const skirtGeo=new THREE.BufferGeometry();
+scene.add(new THREE.Mesh(skirtGeo,new THREE.MeshLambertMaterial({color:0x6b5a45,side:THREE.DoubleSide})));
+function buildSkirt(){
+  const p=[],B=6,edges=[[...Array(NX).keys()].map(i=>i),[...Array(NX).keys()].map(i=>(NY-1)*NX+i),[...Array(NY).keys()].map(j=>j*NX),[...Array(NY).keys()].map(j=>j*NX+NX-1)];
+  for(const e of edges)for(let q=0;q<e.length-1;q++){
+    const a=e[q],b=e[q+1],ax=tPos[3*a],az=tPos[3*a+2],bx=tPos[3*b],bz=tPos[3*b+2],ay=W.zg[a],by=W.zg[b];
+    p.push(ax,ay,az,bx,by,bz,bx,B,bz,ax,ay,az,bx,B,bz,ax,B,az);
+  }
+  skirtGeo.setAttribute('position',new THREE.Float32BufferAttribute(p,3));skirtGeo.computeVertexNormals();
+}
+
+// water
+const wPos=new Float32Array(N*3),wNor=new Float32Array(N*3),wWet=new Float32Array(N),wH=new Float32Array(N),wS=new Float32Array(N),Yv=new Float32Array(N),wetB=new Uint8Array(N);gridXZ(wPos);
+const wGeo=new THREE.BufferGeometry();
+wGeo.setAttribute('position',new THREE.BufferAttribute(wPos,3));wGeo.setAttribute('normal',new THREE.BufferAttribute(wNor,3));
+wGeo.setAttribute('aWet',new THREE.BufferAttribute(wWet,1));wGeo.setAttribute('aH',new THREE.BufferAttribute(wH,1));wGeo.setAttribute('aS',new THREE.BufferAttribute(wS,1));
+wGeo.setIndex(new THREE.BufferAttribute(ind,1));
+const wMat=new THREE.ShaderMaterial({
+  uniforms:{uMode:{value:0},uTime:{value:0},uSun:{value:sun.position.clone().normalize()},uFog:{value:new THREE.Color(SKY)}},
+  vertexShader:`attribute float aWet;attribute float aH;attribute float aS;varying float vWet;varying float vH;varying float vS;varying vec3 vN;varying vec3 vW;
+void main(){vWet=aWet;vH=aH;vS=aS;vN=normal;vec4 p=modelMatrix*vec4(position,1.0);vW=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}`,
+  fragmentShader:`uniform int uMode;uniform float uTime;uniform vec3 uSun;uniform vec3 uFog;varying float vWet;varying float vH;varying float vS;varying vec3 vN;varying vec3 vW;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y);}
+vec3 ramp(float t){vec3 a=vec3(0.97,0.91,0.63),b=vec3(0.94,0.63,0.29),c=vec3(0.82,0.27,0.18),d=vec3(0.36,0.12,0.31);
+return t<0.33?mix(a,b,t/0.33):t<0.66?mix(b,c,(t-0.33)/0.33):mix(c,d,(t-0.66)/0.34);}
+void main(){
+if(vWet<0.5)discard;
+float sp=vS;vec2 q=vW.xz*0.35;float amp=0.12*(0.3+min(sp,4.0)*0.3);
+vec3 n=normalize(normalize(vN)+vec3((noise(q*2.0+vec2(uTime*0.7,uTime*0.4))-0.5)*amp,0.0,(noise(q*3.0-vec2(uTime*0.6,0.0))-0.5)*amp));
+vec3 base;
+if(uMode==0){base=mix(vec3(0.62,0.50,0.34),vec3(0.36,0.27,0.17),smoothstep(0.0,3.0,vH));
+float fr=sp/sqrt(9.81*max(vH,0.05));
+float foam=clamp(smoothstep(0.9,1.6,fr)*0.8+smoothstep(2.5,5.0,sp)*0.6,0.0,1.0)*smoothstep(0.4,0.8,noise(vW.xz*0.9+vec2(-uTime*sp*0.6,uTime*0.3)));
+base=mix(base,vec3(0.88,0.85,0.78),foam);}
+else if(uMode==1)base=ramp(clamp(vH/4.0,0.0,1.0));
+else if(uMode==2)base=ramp(clamp(sp/5.0,0.0,1.0));
+else{float hr=vH*(sp+0.5)+(vH<0.25?0.0:vH<0.75?0.5:1.0);
+base=hr<0.75?vec3(0.56,0.76,0.48):hr<1.25?vec3(0.95,0.82,0.30):hr<2.0?vec3(0.94,0.55,0.23):vec3(0.78,0.20,0.12);}
+vec3 V=normalize(cameraPosition-vW);
+float dif=0.55+0.5*max(dot(n,uSun),0.0);
+float fres=pow(1.0-max(dot(n,V),0.0),4.0);
+float spec=pow(max(dot(reflect(-uSun,n),V),0.0),70.0)*0.35;
+vec3 col=base*dif+vec3(0.80,0.83,0.85)*fres*0.35+spec;
+gl_FragColor=vec4(mix(col,uFog,smoothstep(320.0,1100.0,length(vW-cameraPosition))),1.0);}`});
+const water=new THREE.Mesh(wGeo,wMat);water.frustumCulled=false;scene.add(water);
+function updateWater(){
+  const {h,z,u,v,zg}=W;
+  for(let k=0;k<N;k++){const hh=h[k];wetB[k]=hh>0.01?1:0;Yv[k]=z[k]+hh;wWet[k]=Math.min(1,Math.max(0,(hh-0.004)/0.03));wH[k]=hh;wS[k]=Math.sqrt(u[k]*u[k]+v[k]*v[k])}
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){
+    const k=j*NX+i;if(wetB[k])continue;let s=0,n=0;
+    if(i>0&&wetB[k-1]){s+=Yv[k-1];n++}if(i<NX-1&&wetB[k+1]){s+=Yv[k+1];n++}
+    if(j>0&&wetB[k-NX]){s+=Yv[k-NX];n++}if(j<NY-1&&wetB[k+NX]){s+=Yv[k+NX];n++}
+    Yv[k]=n?s/n-0.02:zg[k]-0.6;
+  }
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){
+    const k=j*NX+i;wPos[3*k+1]=Yv[k];
+    let nx=(Yv[i>0?k-1:k]-Yv[i<NX-1?k+1:k])/(2*DX),nz=(Yv[j>0?k-NX:k]-Yv[j<NY-1?k+NX:k])/(2*DX);
+    nx=Math.max(-1.5,Math.min(1.5,nx));nz=Math.max(-1.5,Math.min(1.5,nz));const l=1/Math.sqrt(nx*nx+1+nz*nz);
+    wNor[3*k]=nx*l;wNor[3*k+1]=l;wNor[3*k+2]=nz*l;
+  }
+  const a=wGeo.attributes;a.position.needsUpdate=a.normal.needsUpdate=a.aWet.needsUpdate=a.aH.needsUpdate=a.aS.needsUpdate=true;
+}
+
+// flow streaks
+const NP=1600,pX=new Float32Array(NP),pY=new Float32Array(NP),pA=new Float32Array(NP),sPos=new Float32Array(NP*6),sCol=new Float32Array(NP*6);
+for(let p=0;p<NP;p++){sCol.set([.96,.94,.9,.5,.41,.29],p*6)}
+const sGeo=new THREE.BufferGeometry();sGeo.setAttribute('position',new THREE.BufferAttribute(sPos,3));sGeo.setAttribute('color',new THREE.BufferAttribute(sCol,3));
+const streaks=new THREE.LineSegments(sGeo,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:0.6}));streaks.frustumCulled=false;scene.add(streaks);
+function spawn(p){for(let t=0;t<25;t++){const k=(Math.random()*N)|0;if(W.h[k]>0.15){pX[p]=((k%NX)+Math.random())*DX;pY[p]=(((k/NX)|0)+Math.random())*DX;pA[p]=5+Math.random()*15;return true}}return false}
+function updStreaks(dts){
+  for(let p=0;p<NP;p++){
+    const o=p*6;
+    if(pA[p]<=0&&!spawn(p)){sPos[o+1]=sPos[o+4]=-999;continue}
+    const i=Math.floor(pX[p]/DX),j=Math.floor(pY[p]/DX);
+    if(i<0||j<0||i>=NX||j>=NY){pA[p]=0;sPos[o+1]=sPos[o+4]=-999;continue}
+    const k=j*NX+i,hh=W.h[k];if(hh<0.05){pA[p]=0;sPos[o+1]=sPos[o+4]=-999;continue}
+    const u=W.u[k],v=W.v[k];pX[p]+=u*dts;pY[p]+=v*dts;pA[p]-=dts;
+    const y=W.z[k]+hh+0.08;
+    sPos[o]=tX(pX[p]);sPos[o+1]=y;sPos[o+2]=tZ(pY[p]);sPos[o+3]=tX(pX[p]-u*0.8);sPos[o+4]=y;sPos[o+5]=tZ(pY[p]-v*0.8);
+  }
+  sGeo.attributes.position.needsUpdate=true;
+}
+
+// trees, never on the floodplain or in the reservoir
+{
+  const geo=new THREE.ConeGeometry(2.2,7,7);geo.translate(0,3.5,0);
+  const trees=new THREE.InstancedMesh(geo,new THREE.MeshLambertMaterial({color:0x34502a}),560);
+  let s=4242,n=0;const R=()=>(s=s*16807%2147483647)/2147483647,m=new THREE.Matrix4(),q=new THREE.Quaternion(),sc=new THREE.Vector3(),ps=new THREE.Vector3();
+  for(let t=0;t<6000&&n<560;t++){
+    const x=4+R()*(LX-8),y=4+R()*(LY-8),d=y-C.yc(x);
+    if(Math.abs(d)<C.fpW(d)+6)continue;const zz=C.natural(x,y);
+    if(x<C.DAM.x+12&&zz<C.DAM.crest+0.5)continue;
+    const k=1+R()*0.6;sc.set(k,k*(0.8+R()*0.5),k);ps.set(tX(x),zz-0.3,tZ(y));m.compose(ps,q,sc);trees.setMatrixAt(n++,m);
+  }
+  trees.count=n;scene.add(trees);
+}
+
+// town
+const plaster=[0xe8e0d0,0xd8ccb6,0xe2d6c2,0xcdd1cc,0xe6dccb],roofs=[0x7a3b2e,0x5a4a44,0x8a4b32,0x4d4f52];
+function roofGeo(lx,wy,rise){const s=new THREE.Shape();s.moveTo(-wy/2-0.4,0);s.lineTo(wy/2+0.4,0);s.lineTo(0,rise);s.lineTo(-wy/2-0.4,0);
+  const g=new THREE.ExtrudeGeometry(s,{depth:lx+0.6,bevelEnabled:false});g.rotateY(Math.PI/2);g.translate(-(lx+0.6)/2,0,0);return g}
+let town=null;
+function buildTown(){
+  if(town){scene.remove(town);town.traverse(o=>o.geometry&&o.geometry.dispose())}
+  town=new THREE.Group();
+  for(const b of W.houses){
+    const lx=b.ni*DX-0.3,wy=b.nj*DX-0.3,cx=tX((b.i0+b.ni/2)*DX),cz=tZ((b.j0+b.nj/2)*DX);
+    const body=new THREE.Mesh(new THREE.BoxGeometry(lx,b.eave,wy),new THREE.MeshLambertMaterial({color:plaster[b.c]}));body.position.set(cx,b.zg+b.eave/2,cz);
+    const rf=new THREE.Mesh(roofGeo(lx,wy,2.6),new THREE.MeshLambertMaterial({color:roofs[b.r]}));rf.position.set(cx,b.zg+b.eave,cz);
+    town.add(body,rf);
+  }
+  scene.add(town);
+}
+
+/* ---------- the house ---------- */
+const T=C.TW;
+const M={wall:new THREE.MeshLambertMaterial({color:0xece5d6,side:THREE.DoubleSide}),roof:new THREE.MeshLambertMaterial({color:0x8a3f2c,side:THREE.DoubleSide}),
+  slab:new THREE.MeshLambertMaterial({color:0xb7b0a3}),plinth:new THREE.MeshLambertMaterial({color:0x8d8a84}),door:new THREE.MeshLambertMaterial({color:0x6e4a2c}),
+  glass:new THREE.MeshLambertMaterial({color:0x9fc6d6,transparent:true,opacity:0.5,depthWrite:false}),inWater:new THREE.MeshLambertMaterial({color:0x7a5f40}),
+  rubble:new THREE.MeshLambertMaterial({color:0xb09a80}),hit:new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide})};
+function setXray(on){
+  for(const [m,o] of [[M.wall,0.3],[M.roof,0.16]]){m.transparent=on;m.opacity=on?o:1;m.depthWrite=!on;m.needsUpdate=true}
+  $('xray').setAttribute('aria-pressed',on);
+}
+let house=null,hits=[],o3={};
+function sbox(parent,mat,x0,x1,y0,y1,z0,z1){const m=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,z1-z0,y1-y0),mat);m.position.set(tX((x0+x1)/2),(z0+z1)/2,tZ((y0+y1)/2));parent.add(m);return m}
+function wallMesh(key){
+  const Wd=C.WALLS[key],H=W.house,s=new THREE.Shape(),L=Wd.len,top=H.zf+C.EAVES;
+  s.moveTo(0,H.zg);s.lineTo(L,H.zg);s.lineTo(L,top);
+  if(key==='E'||key==='W')s.lineTo(L/2,H.zf+C.RIDGE);
+  s.lineTo(0,top);s.lineTo(0,H.zg);
+  for(const o of W.op){if(o.wall!==key||(o.type==='breach'&&o.state!=='broken'))continue;
+    const p=new THREE.Path();p.moveTo(o.u0,o.zb);p.lineTo(o.u0+o.w,o.zb);p.lineTo(o.u0+o.w,o.zt);p.lineTo(o.u0,o.zt);p.lineTo(o.u0,o.zb);s.holes.push(p)}
+  return new THREE.Mesh(new THREE.ExtrudeGeometry(s,{depth:T,bevelEnabled:false}),M.wall);
+}
+function opVisual(o){
+  const g=new THREE.Group(),ht=o.zt-o.zb,uc=o.u0+o.w/2,vc=(o.zb+o.zt)/2,fm=new THREE.MeshLambertMaterial({color:0xf0ece4}),ft=0.09,r={g,fm,vs:null};
+  const add=(w,h,d,x,y,z,m)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y,z);g.add(b);return b};
+  if(o.type==='breach'){
+    r.rubble=new THREE.Group();let s=o.u0*97+3;const R=()=>(s=s*16807%2147483647)/2147483647;
+    for(let i=0;i<9;i++){const b=new THREE.Mesh(new THREE.BoxGeometry(0.3+R()*0.5,0.15+R()*0.25,0.25+R()*0.4),M.rubble);
+      b.position.set(o.u0+R()*o.w,o.zb+0.1,-1.2+R()*3);b.rotation.set(R(),R()*3,R());r.rubble.add(b)}
+    r.rubble.visible=false;g.add(r.rubble);
+  }else{
+    add(o.w+2*ft,ft,T+0.04,uc,o.zt+ft/2,T/2,fm);
+    if(o.type==='window')add(o.w+2*ft,ft,T+0.04,uc,o.zb-ft/2,T/2,fm);
+    add(ft,ht,T+0.04,o.u0-ft/2,vc,T/2,fm);add(ft,ht,T+0.04,o.u0+o.w+ft/2,vc,T/2,fm);
+    r.pivot=new THREE.Group();r.pivot.position.set(o.u0,o.zb,T*0.7);
+    const geo=new THREE.BoxGeometry(o.w,ht,o.type==='door'?0.06:0.03);geo.translate(o.w/2,ht/2,0);
+    r.panel=new THREE.Mesh(geo,o.type==='door'?M.door:M.glass);r.pivot.add(r.panel);g.add(r.pivot);
+    const hit=new THREE.Mesh(new THREE.PlaneGeometry(o.w+0.2,ht+0.2),M.hit);hit.position.set(uc,vc,-0.06);hit.userData.id=o.id;g.add(hit);hits.push(hit);
+  }
+  o3[o.id]=r;return g;
+}
+function buildHouse(){
+  if(house){scene.remove(house.g);house.g.traverse(o=>o.geometry&&o.geometry.dispose())}
+  hits=[];o3={};
+  const H=W.house,g=new THREE.Group(),walls={},x0=C.X0,x1=C.X1,y0=C.Y0,y1=C.Y1,zf=H.zf;
+  sbox(g,M.plinth,x0,x1,y0,y1,H.zg-0.4,zf);
+  for(const [a,b] of [[2.7,3.0],[5.6,5.9]]){sbox(g,M.slab,x0+T,x1-T-1.2,y0+T,y1-T,zf+a,zf+b);sbox(g,M.slab,x1-T-1.2,x1-T,y0+T,y1-T-3,zf+a,zf+b)}
+  for(let f=0;f<2;f++){const b0=zf+C.FLOOR[f],st=(C.FLOOR[f+1]-C.FLOOR[f])/12;
+    for(let s=0;s<12;s++)sbox(g,M.slab,x1-T-1.1,x1-T-0.1,y1-T-3+s*0.25,y1-T-3+(s+1)*0.25,b0+s*st,b0+(s+1)*st)}
+  const fm=c=>new THREE.MeshLambertMaterial({color:c});
+  sbox(g,fm(0x56697a),x0+1.0,x0+3.3,y0+T+0.2,y0+T+1.1,zf,zf+0.85);
+  sbox(g,fm(0x8b6b4a),x0+4.4,x0+6.0,y0+2.6,y0+3.5,zf,zf+0.76);
+  sbox(g,fm(0xd9d4ca),x0+T,x0+T+0.6,y0+3.6,y1-T-0.2,zf,zf+0.9);
+  sbox(g,fm(0x9aa7b0),x0+1.0,x0+3.0,y0+T+0.3,y0+T+1.9,zf+3,zf+3.5);
+  sbox(g,fm(0x7d6a58),x0+5.2,x0+7.4,y1-T-0.6,y1-T,zf+3,zf+5.2);
+  sbox(g,fm(0xa39c90),x0+2.0,x0+3.4,y0+2.8,y0+4.2,zf+5.9,zf+6.6);
+  for(const key in C.WALLS){
+    const Wd=C.WALLS[key],grp=new THREE.Group();grp.matrixAutoUpdate=false;
+    grp.matrix.makeBasis(new THREE.Vector3(Wd.d[0],0,Wd.d[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(-Wd.out[0],0,-Wd.out[1])).setPosition(tX(Wd.o[0]),0,tZ(Wd.o[1]));
+    const mesh=wallMesh(key);grp.add(mesh);
+    for(const o of W.op)if(o.wall===key)grp.add(opVisual(o));
+    walls[key]={grp,mesh};g.add(grp);
+  }
+  const rf=new THREE.Mesh(roofGeo(x1-x0,y1-y0,C.RIDGE-C.EAVES),M.roof);rf.position.set(tX((x0+x1)/2),zf+C.EAVES,tZ((y0+y1)/2));g.add(rf);
+  const wg=new THREE.BoxGeometry(1,1,1);wg.translate(0,0.5,0);
+  const iw=new THREE.Mesh(wg,M.inWater);iw.scale.set(x1-x0-2*T-0.02,0.01,y1-y0-2*T-0.02);iw.position.set(tX((x0+x1)/2),zf,tZ((y0+y1)/2));iw.visible=false;g.add(iw);
+  scene.add(g);house={g,walls,iw};
+}
+function syncHouse(){
+  for(const o of W.op){
+    const r=o3[o.id];if(!r||r.vs===o.state)continue;r.vs=o.state;
+    if(o.type==='breach'){if(o.state==='broken'){const w=house.walls[o.wall];w.grp.remove(w.mesh);w.mesh.geometry.dispose();w.mesh=wallMesh(o.wall);w.grp.add(w.mesh);r.rubble.visible=true}continue}
+    if(o.state==='closed'){r.pivot.rotation.y=0;r.panel.visible=true;r.fm.color.setHex(0xf0ece4)}
+    else if(o.state==='open'){r.pivot.rotation.y=-1.25;r.panel.visible=true;r.fm.color.setHex(0x3f9a6b)}
+    else{r.panel.visible=false;r.fm.color.setHex(0xd23a26)}
+  }
+  const d=W.house.zin-W.house.zf;house.iw.visible=d>0.005;house.iw.scale.y=Math.max(0.01,Math.min(d,C.RIDGE-0.3));
+}
+
+/* ---------- camera views ---------- */
+const V3=(x,y,z)=>new THREE.Vector3(x,y,z);
+const VIEWS={
+  house:()=>{const c=V3(tX((C.X0+C.X1)/2),W.house.zf+2,tZ((C.Y0+C.Y1)/2));return [c.clone().add(V3(-38,24,-52)),c]},
+  valley:()=>[V3(250,190,-260),V3(10,20,0)],
+  dam:()=>{const c=V3(tX(C.DAM.x),27,tZ(C.yc(C.DAM.x)));return [c.clone().add(V3(80,45,-70)),c]}};
+const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+let tween=null;
+function go(name,instant){
+  const [p,t]=VIEWS[name]();
+  if(instant||reduce){camera.position.copy(p);controls.target.copy(t)}else tween={p0:camera.position.clone(),t0:controls.target.clone(),p,t,s:performance.now()};
+  for(const [id,n] of [['vHouse','house'],['vValley','valley'],['vDam','dam']])$(id).setAttribute('aria-pressed',n===name);
+}
+$('vHouse').onclick=()=>go('house');$('vValley').onclick=()=>go('valley');$('vDam').onclick=()=>go('dam');
+$('xray').onclick=()=>{cfg.xray=!cfg.xray;setXray(cfg.xray);save()};
+const LEG={1:['Głębokość wody','#f7e8a1,#f0a14a,#d1452e,#5c1f4f',['0 m','2 m','4 m i więcej']],2:['Prędkość wody','#f7e8a1,#f0a14a,#d1452e,#5c1f4f',['0','2,5','5 m/s i więcej']]};
+$('mode').onchange=e=>{
+  const m=+e.target.value;wMat.uniforms.uMode.value=m;const L=$('legend');
+  if(m===0){L.style.display='none';return}L.style.display='block';
+  if(m===3)L.innerHTML='<b>Zagrożenie dla ludzi (HR)</b>'+[['#8fc27a','niskie'],['#f2d04b','dla dzieci i starszych'],['#f08c3a','dla większości osób'],['#c8321f','dla wszystkich']].map(([c,t])=>`<p style="justify-content:flex-start;gap:8px"><i style="width:14px;height:14px;margin:2px 0;background:${c}"></i>${t}</p>`).join('');
+  else{const [t,g,l]=LEG[m];L.innerHTML=`<b>${t}</b><i style="background:linear-gradient(90deg,${g})"></i><p>${l.map(x=>`<span>${x}</span>`).join('')}</p>`}
+};
+
+/* ---------- picking ---------- */
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),tip=$('tip');let down=null;
+function pick(e){
+  const r=canvas.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,camera);
+  const list=cfg.xray?hits:hits.concat(Object.values(house.walls).map(w=>w.mesh));
+  const hs=ray.intersectObjects(list,false);return hs.length&&hs[0].object.userData.id?hs[0].object.userData.id:null;
+}
+function toggle(id){
+  const o=W.op.find(p=>p.id===id);if(!o||o.state==='broken')return;
+  const st=o.state==='open'?'closed':'open';C.setOpening(W,id,st);cfg.ops[id]=st;save();paintOps();
+}
+function opInfo(o){
+  const H=W.house,above=o.eo>-1e8?o.eo-o.zb:-1,ins=H.zin-o.zb;
+  const st=o.state==='open'?'otwarte':o.state==='closed'?`zamknięte, obciążenie ${Math.round(Math.min(1,o.load)*100)}%`:(o.type==='window'?'wybite':'wyrwane');
+  return `<b>${o.name}</b><br>${FLOORL[o.floor]}, ściana ${C.WALLS[o.wall].name}<br>Stan: ${st}<br>Na zewnątrz: ${above>0?fmt(above,2)+' m nad progiem':'poniżej progu'}<br>W środku: ${ins>0?fmt(ins,2)+' m nad progiem':'poniżej progu'}<br>Przepływ: ${flow(o.Q)}`+(o.state==='broken'?'':`<br><small>Kliknij, żeby ${o.state==='open'?'zamknąć':'otworzyć'}</small>`);
+}
+canvas.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};$('hint').style.opacity=0});
+canvas.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<6){const id=pick(e);if(id)toggle(id)}down=null});
+canvas.addEventListener('pointermove',e=>{
+  if(e.buttons){tip.style.display='none';return}
+  const id=pick(e),r=host.getBoundingClientRect();
+  if(!id){tip.style.display='none';canvas.style.cursor='';return}
+  canvas.style.cursor='pointer';tip.innerHTML=opInfo(W.op.find(p=>p.id===id));tip.style.display='block';
+  tip.style.left=Math.min(e.clientX-r.left+14,r.width-270)+'px';tip.style.top=Math.max(8,e.clientY-r.top-20)+'px';
+});
+canvas.addEventListener('pointerleave',()=>{tip.style.display='none'});
+
+/* ---------- panel ---------- */
+const flow=Q=>{const a=Math.abs(Q);if(a<0.0005)return '0 l/s';const s=Q>0?'+':'−';return a>=1?s+fmt(a,1)+' m³/s':s+Math.round(a*1000)+' l/s'};
+function renderOps(){
+  $('ops').innerHTML=[0,1,2].map(f=>`<h3>${FLOORN[f]}</h3>`+W.op.filter(o=>o.floor===f&&o.type!=='breach').map(o=>
+    `<div class="op"><div><b>${o.name}</b><small>ściana ${C.WALLS[o.wall].name}</small><i class="ld"><s id="ld-${o.id}"></s></i></div><span class="q" id="q-${o.id}">0 l/s</span><button class="st" id="st-${o.id}" data-id="${o.id}"></button></div>`).join('')).join('');
+  paintOps();
+}
+function paintOps(){
+  for(const o of W.op){
+    if(o.type==='breach')continue;const b=$('st-'+o.id);
+    b.textContent=o.state==='open'?'Otwarte':o.state==='closed'?'Zamknięte':(o.type==='window'?'Wybite':'Wyrwane');
+    b.className='st '+(o.state==='closed'?'':o.state);b.disabled=o.state==='broken';
+    b.setAttribute('aria-label',`${o.name}: ${b.textContent}`);
+  }
+}
+$('ops').addEventListener('click',e=>{const b=e.target.closest('.st');if(b)toggle(b.dataset.id)});
+document.querySelector('.presets').addEventListener('click',e=>{
+  const p=e.target.dataset.p;if(!p)return;
+  for(const o of W.op){if(o.type==='breach')continue;const st=p==='open'||(p==='ground'&&o.floor===0)?'open':'closed';cfg.ops[o.id]=st;C.setOpening(W,o.id,st)}
+  save();paintOps();
+});
+$('valve').onchange=e=>{cfg.valve=e.target.checked;W.valve=cfg.valve;save()};
+
+// house cross-section gauge
+const SC=13;let secY=null;
+function buildSection(){
+  const H=W.house,zTop=H.zf+C.RIDGE+0.5,Y=z=>10+(zTop-z)*SC;secY=Y;
+  const yg=Y(H.zg),yf=Y(H.zf),ye=Y(H.zf+C.EAVES),yr=Y(H.zf+C.RIDGE),out=`M105 ${yf} V${ye} L170 ${yr} L235 ${ye} V${yf} Z`;
+  $('sec').innerHTML=`<defs><clipPath id="hc"><path d="${out}"/></clipPath></defs>
+<rect x="0" y="${yg}" width="340" height="${172-yg}" fill="#8c7b62" opacity=".35"/>
+<rect id="sl" x="0" width="105" y="${yg}" height="0" fill="var(--mud)" opacity=".6"/><rect id="sr" x="235" width="105" y="${yg}" height="0" fill="var(--mud)" opacity=".6"/>
+<rect x="105" y="${yf}" width="130" height="${yg-yf}" fill="#8d8a84"/>
+<rect id="si" x="105" width="130" y="${yf}" height="0" fill="var(--in)" opacity=".6" clip-path="url(#hc)"/>
+${[3.0,5.9].map(f=>`<rect x="105" y="${Y(H.zf+f)}" width="114" height="${0.3*SC}" fill="var(--ink)" opacity=".55"/>`).join('')}
+<path d="${out}" fill="none" stroke="var(--ink)" stroke-width="2"/>
+${C.FLOOR.map((f,i)=>`<text x="111" y="${Y(H.zf+f)-5}" style="fill:var(--mute)">${FLOORL[i]}</text>`).join('')}
+<text id="txo" x="6" y="${yg-6}">sucho</text><text id="txi" x="170" y="${yf-6}" text-anchor="middle"></text>`;
+}
+function paintSection(){
+  const H=W.house,Y=secY,yg=Y(H.zg),eo=H.eoMean>-1e8?H.eoMean:H.zg,ye=Math.max(4,Y(eo)),hh=Math.max(0,yg-ye);
+  for(const id of ['sl','sr']){$(id).setAttribute('y',yg-hh);$(id).setAttribute('height',hh)}
+  const yi=Math.max(Y(H.zf+C.RIDGE),Y(H.zin)),yf=Y(H.zf),hi=Math.max(0,yf-yi);$('si').setAttribute('y',yf-hi);$('si').setAttribute('height',hi);
+  const d=eo-H.zg,di=H.zin-H.zf;
+  $('txo').textContent=d>0.01?`${fmt(d,2)} m średnio wokół`:'sucho';$('txo').setAttribute('y',Math.max(14,yg-hh-5));
+  $('txi').textContent=di>0.01?`${fmt(di,2)} m w środku`:'';$('txi').setAttribute('y',Math.max(14,yf-hi-5));
+}
+function paintWalls(){
+  const H=W.house;
+  $('walls').innerHTML=['W','S','N','E'].map(k=>{const w=H.walls[k],p=Math.min(100,w.load*100);
+    return `<div class="bar${w.broken||w.load>0.8?' hot':''}"><span style="text-align:left;font-weight:500">${C.WALLS[k].name}</span><i><s style="width:${w.broken?100:p}%"></s></i><span>${w.broken?'wyłom':fmt(Math.abs(w.d),2)+' / '+fmt(w.hc,1)+' m'}</span></div>`}).join('');
+}
+const HRT=['Bez zagrożenia','Niskie','Groźne dla dzieci i starszych','Groźne dla większości osób','Groźne dla wszystkich, także ratowników'];
+const CCT=['Sucho','Zalanie, konstrukcja cała','Częściowe zniszczenie','Całkowite zniszczenie'];
+let evN=-1;
+function paintUI(){
+  const H=W.house;
+  $('clock').textContent=mmss(W.t);$('rate').textContent=paused?'pauza':'×'+fmt(rate,1);
+  $('nowIn').textContent=`${fmt(W.hIn,1)} m, ${fmt(W.uIn,1)} m/s`;$('qIn').textContent=`${Math.round(W.Qin)} m³/s`;
+  if(W.dam){const D=W.dam;let t;
+    if(D.state==='intact')t=D.countdown!=null?`Cała. Pęknie za ${Math.ceil(D.countdown)} s`:D.over>0?'Woda przelewa się przez koronę':'Cała';
+    else if(D.state==='breaching')t=`Pęka, wyrwa ${Math.round(D.p*100)}% docelowej`;else t='Przerwana';
+    $('damSt').textContent=t;$('breach').disabled=D.state!=='intact';$('hold').disabled=D.state!=='intact'||D.countdown==null;}
+  const di=H.zin-H.zf;
+  $('rOut').textContent=fmt(H.dmax,1)+' m';$('rV').textContent=fmt(H.vmax,1)+' m/s';$('rIn').textContent=di>0.01?fmt(di,2)+' m':'sucho';
+  $('fD').textContent=fmt(H.dmax,2)+' m';$('fV').textContent=fmt(H.vmax,1)+' m/s';$('fVol').textContent=Math.round(H.V)+' m³';$('fDV').textContent=fmt(H.dv,1)+' m²/s';
+  const hr=H.hr<=0?0:H.hr<0.75?1:H.hr<1.25?2:H.hr<2?3:4;$('fHR').textContent=HRT[hr];$('fHR').style.color=hr>=3?'var(--red)':'';
+  $('fCC').textContent=CCT[H.cc];$('fCC').style.color=H.cc>=2?'var(--red)':'';
+  $('rOut').className='num'+(H.cc>=2?' bad':'');
+  paintSection();paintWalls();
+  for(const o of W.op){if(o.type==='breach')continue;$('q-'+o.id).textContent=flow(o.Q);
+    const s=$('ld-'+o.id);s.style.width=(o.state==='broken'?100:Math.min(100,o.load*100))+'%';s.style.background=o.state==='broken'||o.load>0.8?'var(--red)':''}
+  if(W.events.length!==evN){evN=W.events.length;
+    $('ev').innerHTML=evN?W.events.slice().reverse().map(e=>`<li><time>${mmss(e.t)}</time><span class="${e.bad?'bad':''}">${e.msg}</span></li>`).join(''):'<li><span class="empty">Jeszcze nic. Woda płynie korytem.</span></li>';
+    paintOps();}
+}
+
+// chart
+let series=[],sampleT=-1;
+const probe=c=>{const s=document.createElement('span');s.style.color=`var(--${c})`;document.body.appendChild(s);const v=getComputedStyle(s).color;s.remove();return v};
+function drawChart(){
+  const cv=$('chart'),r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;if(!r.width)return;
+  cv.width=r.width*dpr;cv.height=r.height*dpr;const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);
+  const Wd=r.width,Hd=r.height,ml=34,mr=8,mt=8,mb=20,cm=probe('mud'),ci=probe('in'),ck=probe('mute'),cr=probe('rule');
+  const tEnd=series.length?series[series.length-1].t:0,t0=Math.max(0,tEnd-600),t1=Math.max(t0+60,tEnd);
+  let hi=3.5;for(const s of series)hi=Math.max(hi,(s.u??-9)+0.3,s.i+0.3);hi=Math.ceil(hi);const lo=-0.5;
+  const X=t=>ml+(t-t0)/(t1-t0)*(Wd-ml-mr),Y=v=>mt+(hi-v)/(hi-lo)*(Hd-mt-mb);
+  x.font='13px Barlow, sans-serif';x.lineWidth=1;
+  for(let v=0;v<=hi;v+=hi>7?2:1){x.strokeStyle=cr;x.beginPath();x.moveTo(ml,Y(v));x.lineTo(Wd-mr,Y(v));x.stroke();x.fillStyle=ck;x.textAlign='right';x.fillText(v+' m',ml-5,Y(v)+4)}
+  x.setLineDash([3,3]);x.strokeStyle=ck;
+  for(const [v,t] of [[3.0,'piętro'],[5.9,'poddasze']])if(v<hi){x.beginPath();x.moveTo(ml,Y(v));x.lineTo(Wd-mr,Y(v));x.stroke();x.textAlign='right';x.fillStyle=ck;x.fillText(t,Wd-mr-2,Y(v)-4)}
+  x.setLineDash([]);x.textAlign='left';x.fillStyle=ck;x.fillText(mmss(t0),ml,Hd-4);x.textAlign='right';x.fillText(mmss(t1),Wd-mr,Hd-4);
+  const line=(k,c,w,dash)=>{x.strokeStyle=c;x.lineWidth=w;x.setLineDash(dash||[]);x.beginPath();let on=false;
+    for(const s of series){if(s.t<t0)continue;const v=s[k];if(v==null){on=false;continue}const yy=Y(Math.max(lo,v));on?x.lineTo(X(s.t),yy):x.moveTo(X(s.t),yy);on=true}x.stroke();x.setLineDash([])};
+  line('u',cm,1,[4,3]);line('o',cm,2.2);line('i',ci,2.6);
+}
+new ResizeObserver(drawChart).observe($('chart'));
+
+/* ---------- controls ---------- */
+const sl=(id,key,f)=>{const el=$(id);el.value=cfg[key];const show=()=>$(id+'V').textContent=f(+el.value);show();
+  el.oninput=()=>{cfg[key]=+el.value;show();if(key==='hIn')W.hInT=cfg.hIn;else if(key==='uIn')W.uInT=cfg.uIn;save()}};
+sl('hIn','hIn',v=>fmt(v,1)+' m');sl('uIn','uIn',v=>fmt(v,1)+' m/s');sl('speed','speed',v=>'×'+v);
+let paused=false,rate=0;
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Wznów':'Pauza'};
+$('reset').onclick=()=>newWorld();
+$('breach').onclick=()=>C.startBreach(W,'Zapora przerwana ręcznie');
+$('hold').onclick=()=>{if(W.dam)W.dam.countdown=null};
+function setSc(sc){
+  if(sc!==cfg.sc){cfg.sc=sc;if(sc==='river'){cfg.hIn=4.5;cfg.uIn=2.5}else{cfg.hIn=2;cfg.uIn=1.2}
+    for(const id of ['hIn','uIn']){$(id).value=cfg[id];$(id).oninput()}save()}
+  newWorld();
+}
+$('scRiver').onclick=()=>setSc('river');$('scDam').onclick=()=>setSc('dam');
+
+const lbls=[0,1,2].map(()=>{const d=document.createElement('div');d.className='lbl';$('labels').appendChild(d);return d});
+const pv=new THREE.Vector3();
+function paintLabels(){
+  const H=W.house,r=host.getBoundingClientRect(),near=camera.position.distanceTo(V3(tX(C.X1),H.zf,tZ(C.Y0)))<120;
+  lbls.forEach((d,f)=>{
+    const top=f<2?C.FLOOR[f+1]-0.3:C.RIDGE-C.FLOOR[2],dep=Math.max(0,Math.min(top-C.FLOOR[f],H.zin-H.zf-C.FLOOR[f]));
+    pv.set(tX(C.X1+0.7),H.zf+C.FLOOR[f]+1.2,tZ(C.Y0-0.7)).project(camera);
+    if(!near||pv.z>1){d.style.display='none';return}
+    d.style.display='block';d.style.left=((pv.x*.5+.5)*r.width)+'px';d.style.top=((-pv.y*.5+.5)*r.height)+'px';
+    d.textContent=FLOORN[f]+(dep>0.01?`: ${fmt(dep,2)} m wody`:': sucho');d.className='lbl'+(dep>0.01?' wet':'');
+  });
+}
+
+function newWorld(){
+  W=C.createWorld(cfg.sc,cfg.ops);W.valve=cfg.valve;W.hInT=cfg.hIn;W.uInT=cfg.uIn;
+  computeBase();terrainUpdate();terrainColors();buildSkirt();buildTown();buildHouse();buildSection();renderOps();
+  series=[];sampleT=-1;evN=-1;acc=0;pA.fill(0);
+  $('damCard').style.display=cfg.sc==='dam'?'':'none';
+  $('scRiver').setAttribute('aria-pressed',cfg.sc==='river');$('scDam').setAttribute('aria-pressed',cfg.sc==='dam');
+  $('vDam').style.display=cfg.sc==='dam'?'':'none';
+  paintUI();drawChart();
+}
+$('valve').checked=cfg.valve;
+const ro=new ResizeObserver(()=>{const r=host.getBoundingClientRect();renderer.setSize(r.width,r.height,false);camera.aspect=r.width/Math.max(1,r.height);camera.updateProjectionMatrix()});ro.observe(host);
+
+let acc=0,last=performance.now(),uiT=0,colT=0,terrT=0;
+newWorld();setXray(cfg.xray);go('house',true);
+function loop(now){
+  requestAnimationFrame(loop);
+  const real=Math.min(0.1,(now-last)/1000);last=now;let adv=0;
+  if(!paused){acc+=real*cfg.speed;const t0=performance.now();while(acc>0&&performance.now()-t0<12){const dt=C.stepWorld(W);acc-=dt;adv+=dt}if(acc>0.5)acc=0.5}
+  if(real>0)rate=rate*0.94+(adv/real)*0.06;
+  if(W.terrDirty&&now-terrT>250){terrT=now;W.terrDirty=false;terrainUpdate()}
+  if(now-colT>1500){colT=now;terrainColors()}
+  updateWater();updStreaks(adv);syncHouse();wMat.uniforms.uTime.value=W.t;
+  if(tween){const a=Math.min(1,(now-tween.s)/900),e=a<.5?2*a*a:1-(-2*a+2)**2/2;camera.position.lerpVectors(tween.p0,tween.p,e);controls.target.lerpVectors(tween.t0,tween.t,e);if(a>=1)tween=null}
+  controls.update();renderer.render(scene,camera);paintLabels();
+  if(now-uiT>160){uiT=now;paintUI()}
+  if(W.t-sampleT>=1){sampleT=W.t;const H=W.house,uw=H.walls.W.eo;
+    series.push({t:W.t,o:H.eoMean>-1e8?H.eoMean-H.zf:null,i:H.zin-H.zf,u:uw>-1e8?uw-H.zf:null});if(series.length>1200)series.shift();drawChart()}
+}
+requestAnimationFrame(loop);
+}
+}
+</script>
+</body>
+</html>
