@@ -163,7 +163,7 @@ details ul{padding-left:1.1em}
     <div class="presets"><button class="btn" data-p="closed">Zamknij wszystko</button><button class="btn" data-p="ground">Otwórz parter</button><button class="btn" data-p="open">Otwórz wszystko</button></div>
     <div id="ops"></div>
     <label class="chk"><input type="checkbox" id="valve"> Zawór przeciwzalewowy na kanalizacji</label>
-    <p class="note">Zamknięte drzwi i okna też przeciekają przez szczeliny. Pasek pod nazwą pokazuje, jak blisko jest wybicie. Zmiany działają od razu; „Od nowa” wraca z tym ustawieniem.</p>
+    <p class="note">Przez otwarte i wybite otwory widać strumień: woda płynie ze strony, gdzie stoi wyżej. W przekroju woda w domu jest niebieska i widać ją przez wodę na zewnątrz. Zamknięte drzwi i okna też przeciekają przez szczeliny. Pasek pod nazwą pokazuje, jak blisko jest wybicie. Zmiany działają od razu; „Od nowa” wraca z tym ustawieniem.</p>
   </div>
   <div class="card">
     <h2>Poziom wody w czasie</h2>
@@ -639,10 +639,66 @@ const T=C.TW;
 const M={wall:new THREE.MeshLambertMaterial({color:0xece5d6,side:THREE.DoubleSide}),roof:new THREE.MeshLambertMaterial({color:0x8a3f2c,side:THREE.DoubleSide}),
   slab:new THREE.MeshLambertMaterial({color:0xb7b0a3}),plinth:new THREE.MeshLambertMaterial({color:0x8d8a84}),door:new THREE.MeshLambertMaterial({color:0x6e4a2c}),
   glass:new THREE.MeshLambertMaterial({color:0x9fc6d6,transparent:true,opacity:0.5,depthWrite:false}),inWater:new THREE.MeshLambertMaterial({color:0x7a5f40}),
-  rubble:new THREE.MeshLambertMaterial({color:0xb09a80}),hit:new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide})};
+  rubble:new THREE.MeshLambertMaterial({color:0xb09a80}),hit:new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}),
+  // in the cut-away view the water inside is drawn in the panel's inside-water blue and through the muddy water outside
+  inWaterX:new THREE.MeshLambertMaterial({color:0x2f86b8,transparent:true,opacity:0.55,depthTest:false,depthWrite:false})};
 function setXray(on){
   for(const [m,o] of [[M.wall,0.3],[M.roof,0.16]]){m.transparent=on;m.opacity=on?o:1;m.depthWrite=!on;m.needsUpdate=true}
+  if(house)house.iw.material=on?M.inWaterX:M.inWater;
+  for(const j of jets){j.m.material.depthTest=!on;j.m.material.needsUpdate=true}
   $('xray').setAttribute('aria-pressed',on);
+}
+// water pouring through an open or broken opening: a falling sheet from the higher side to the lower one
+const jetMat=new THREE.ShaderMaterial({
+  uniforms:{uTime:{value:0},uSpeed:{value:1},uLen:{value:1}},transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`uniform float uTime;uniform float uSpeed;uniform float uLen;varying vec2 vUv;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y);}
+void main(){float a=vUv.y*uLen;
+float n=noise(vec2(vUv.x*7.0,a*2.2-uTime*uSpeed*2.2))*0.6+noise(vec2(vUv.x*13.0+3.0,a*4.0-uTime*uSpeed*4.0))*0.4;
+float foam=clamp(smoothstep(0.5,0.85,n)+smoothstep(0.7,1.0,vUv.y)*0.7,0.0,1.0);
+vec3 c=mix(vec3(0.50,0.39,0.25),vec3(0.90,0.87,0.80),foam);
+float alpha=0.93*smoothstep(0.0,0.12,vUv.x)*smoothstep(1.0,0.88,vUv.x)*(1.0-smoothstep(0.88,1.0,vUv.y)*0.8);
+gl_FragColor=vec4(c,alpha);}`});
+const NS=20;let jets=[];
+function jetMesh(o){
+  const n=(NS+1)*2,pos=new Float32Array(n*3),uv=new Float32Array(n*2),idx=[];
+  for(let s=0;s<=NS;s++){uv[4*s+1]=uv[4*s+3]=s/NS;uv[4*s+2]=1}
+  for(let s=0;s<NS;s++){const a=2*s;idx.push(a,a+1,a+2,a+1,a+3,a+2)}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setIndex(idx);
+  const mat=jetMat.clone();mat.depthTest=!cfg.xray;
+  const m=new THREE.Mesh(g,mat);m.visible=false;m.frustumCulled=false;m.renderOrder=6;
+  jets.push({o,m,pos});return m;
+}
+function updateJets(){
+  const H=W.house,now=performance.now()/1000;
+  for(const j of jets){
+    const o=j.o,m=j.m,Qa=Math.abs(o.Q);
+    if(o.state==='wall'||o.state==='closed'||Qa<0.03){m.visible=false;continue}
+    const k=o.cell,sOut=W.h[k]>0.01?W.z[k]+W.h[k]:H.zg,inflow=o.Q>0;
+    // the higher side feeds the opening; the sheet lands on the water or the floor on the other side
+    const z1=inflow?Math.max(sOut,o.zb+0.05):H.zin;
+    const land=inflow?Math.max(H.zin,H.zf+C.FLOOR[o.floor]):Math.max(sOut,H.zg);
+    const top=Math.min(z1,o.zt);
+    const y0=land<o.zb?o.zb+(top-o.zb)*(z1>o.zt?0.9:0.67):top,drop=y0-land;
+    if(drop<0.03){m.visible=false;continue}
+    const th=Math.max(0.08,y0-Math.max(o.zb,land)),v0=Math.max(0.6,Math.min(7,Qa/(0.8*o.w*th)));
+    const run=Math.min(inflow?4.5:6,Math.max(0.25,v0*Math.sqrt(2*drop/C.G)));
+    const dir=inflow?1:-1,zS=inflow?-0.25:T+0.25,zE=inflow?T:0,p=j.pos;
+    let len=0,py=y0,pz=zS;
+    for(let s=0;s<=NS;s++){
+      let y,z,f=0;
+      if(s<=2){z=zS+(zE-zS)*s/2;y=y0}
+      else if(s<=NS-2){f=(s-2)/(NS-4);z=zE+dir*run*f;y=y0-drop*f*f}
+      else{f=1+(s-NS+2)*0.25;z=zE+dir*(run+0.3*(s-NS+2));y=land+0.02}
+      const sp=0.12*Math.min(f,1.3),xL=o.u0+0.05-sp,xR=o.u0+o.w-0.05+sp,b=6*s;
+      p[b]=xL;p[b+1]=y;p[b+2]=z;p[b+3]=xR;p[b+4]=y;p[b+5]=z;
+      len+=Math.hypot(y-py,z-pz);py=y;pz=z;
+    }
+    m.geometry.attributes.position.needsUpdate=true;
+    const u=m.material.uniforms;u.uTime.value=now;u.uSpeed.value=Math.min(4,0.6+v0*0.5);u.uLen.value=len;m.visible=true;
+  }
 }
 let house=null,hits=[],o3={};
 function sbox(parent,mat,x0,x1,y0,y1,z0,z1){const m=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,z1-z0,y1-y0),mat);m.position.set(tX((x0+x1)/2),(z0+z1)/2,tZ((y0+y1)/2));parent.add(m);return m}
@@ -676,7 +732,8 @@ function opVisual(o){
 }
 function buildHouse(){
   if(house){scene.remove(house.g);house.g.traverse(o=>o.geometry&&o.geometry.dispose())}
-  hits=[];o3={};
+  for(const j of jets)j.m.material.dispose();
+  hits=[];o3={};jets=[];
   const H=W.house,g=new THREE.Group(),walls={},x0=C.X0,x1=C.X1,y0=C.Y0,y1=C.Y1,zf=H.zf;
   sbox(g,M.plinth,x0,x1,y0,y1,H.zg-0.4,zf);
   for(const [a,b] of [[2.7,3.0],[5.6,5.9]]){sbox(g,M.slab,x0+T,x1-T-1.2,y0+T,y1-T,zf+a,zf+b);sbox(g,M.slab,x1-T-1.2,x1-T,y0+T,y1-T-3,zf+a,zf+b)}
@@ -693,12 +750,12 @@ function buildHouse(){
     const Wd=C.WALLS[key],grp=new THREE.Group();grp.matrixAutoUpdate=false;
     grp.matrix.makeBasis(new THREE.Vector3(Wd.d[0],0,Wd.d[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(-Wd.out[0],0,-Wd.out[1])).setPosition(tX(Wd.o[0]),0,tZ(Wd.o[1]));
     const mesh=wallMesh(key);grp.add(mesh);
-    for(const o of W.op)if(o.wall===key)grp.add(opVisual(o));
+    for(const o of W.op)if(o.wall===key){grp.add(opVisual(o));grp.add(jetMesh(o))}
     walls[key]={grp,mesh};g.add(grp);
   }
   const rf=new THREE.Mesh(roofGeo(x1-x0,y1-y0,C.RIDGE-C.EAVES),M.roof);rf.position.set(tX((x0+x1)/2),zf+C.EAVES,tZ((y0+y1)/2));g.add(rf);
   const wg=new THREE.BoxGeometry(1,1,1);wg.translate(0,0.5,0);
-  const iw=new THREE.Mesh(wg,M.inWater);iw.scale.set(x1-x0-2*T-0.02,0.01,y1-y0-2*T-0.02);iw.position.set(tX((x0+x1)/2),zf,tZ((y0+y1)/2));iw.visible=false;g.add(iw);
+  const iw=new THREE.Mesh(wg,cfg.xray?M.inWaterX:M.inWater);iw.renderOrder=5;iw.scale.set(x1-x0-2*T-0.02,0.01,y1-y0-2*T-0.02);iw.position.set(tX((x0+x1)/2),zf,tZ((y0+y1)/2));iw.visible=false;g.add(iw);
   scene.add(g);house={g,walls,iw};
 }
 function syncHouse(){
@@ -909,7 +966,7 @@ function loop(now){
   if(real>0)rate=rate*0.94+(adv/real)*0.06;
   if(W.terrDirty&&now-terrT>250){terrT=now;W.terrDirty=false;terrainUpdate()}
   if(now-colT>1500){colT=now;terrainColors()}
-  updateWater();updStreaks(adv);syncHouse();wMat.uniforms.uTime.value=W.t;
+  updateWater();updStreaks(adv);syncHouse();updateJets();wMat.uniforms.uTime.value=W.t;
   if(tween){const a=Math.min(1,(now-tween.s)/900),e=a<.5?2*a*a:1-(-2*a+2)**2/2;camera.position.lerpVectors(tween.p0,tween.p,e);controls.target.lerpVectors(tween.t0,tween.t,e);if(a>=1)tween=null}
   controls.update();renderer.render(scene,camera);paintLabels();
   if(now-uiT>160){uiT=now;paintUI()}
